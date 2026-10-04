@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.url_analysis import router as url_analysis_router
+from app.api.phishing_analysis import router as phishing_analysis_router
 from app.core.config import get_settings
 
 
@@ -32,6 +33,10 @@ app.add_middleware(
 
 app.include_router(
     url_analysis_router
+)
+
+app.include_router(
+    phishing_analysis_router
 )
 
 

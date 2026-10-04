@@ -24,4 +24,16 @@ export async function analyzeUrl(url) {
   return response.data;
 }
 
+export async function analyzePhishingMessage(
+  message,
+  subject = ""
+) {
+  const response = await api.post("/api/phishing/analyze", {
+    subject: subject || null,
+    message,
+  });
+
+  return response.data;
+}
+
 export default api;

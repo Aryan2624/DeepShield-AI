@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import PhishingScanner from "./pages/PhishingScanner";
 
 import {
   FiActivity,
@@ -477,6 +478,8 @@ function App() {
         {activePage === "URL Scanner" && (
           <UrlScanner />
         )}
+
+          {activePage === "Phishing Scanner" && <PhishingScanner />}
 
 
         {activePage !== "Overview" &&
