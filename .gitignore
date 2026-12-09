@@ -57,3 +57,9 @@ Thumbs.db
 # Trained ML models
 backend/ml/saved_models/*
 !backend/ml/saved_models/README.md
+# Diagnostic output
+backend/nids_error.txt
+backend/pytest_error.txt
+
+# Accidental Windows output
+backend/dir
