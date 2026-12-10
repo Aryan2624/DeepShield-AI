@@ -40,8 +40,8 @@ yarn-debug.log*
 yarn-error.log*
 
 # Large datasets
-datasets/*
-!datasets/README.md
+/datasets/
+/backend/datasets/
 
 # Temporary files
 *.tmp
@@ -60,6 +60,3 @@ backend/ml/saved_models/*
 # Diagnostic output
 backend/nids_error.txt
 backend/pytest_error.txt
-
-# Accidental Windows output
-backend/dir
