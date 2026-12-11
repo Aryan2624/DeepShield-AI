@@ -9,7 +9,7 @@ router = APIRouter(
 )
 
 # One shared NIDS instance for the application.
-nids_service = NIDSService()
+nids_service = NIDSService(enable_ml_detection=True)
 
 
 @router.get("/status")

@@ -7,13 +7,15 @@ from scapy.all import AsyncSniffer, IP, TCP, UDP, resolve_iface
 
 from ml.intrusion_detection.flow_aggregator import FlowAggregator
 from ml.intrusion_detection.detection_engine import DetectionEngine
-
+from ml.intrusion_detection.supervised_detector_v6 import (
+    SupervisedIntrusionDetectorV6,
+)
 
 logger = logging.getLogger("deepshield.nids")
 
 
 class NIDSService:
-    """Live network intrusion detection service."""
+    """Live NIDS with rule-based and optional V6 ML detection."""
 
     def __init__(
         self,
@@ -21,6 +23,8 @@ class NIDSService:
         idle_timeout: int = 60,
         cleanup_interval: int = 5,
         max_alerts: int = 10000,
+        enable_ml_detection: bool = False,
+        ml_min_confidence: float = 0.80,
     ):
         if idle_timeout <= 0:
             raise ValueError("idle_timeout must be positive")
@@ -28,13 +32,31 @@ class NIDSService:
             raise ValueError("cleanup_interval must be positive")
         if max_alerts <= 0:
             raise ValueError("max_alerts must be positive")
+        if not 0.0 <= ml_min_confidence <= 1.0:
+            raise ValueError("ml_min_confidence must be between 0 and 1")
 
         self.interface = interface
         self.cleanup_interval = cleanup_interval
         self.max_alerts = max_alerts
 
-        self.flow_aggregator = FlowAggregator(idle_timeout=idle_timeout)
+        self.flow_aggregator = FlowAggregator(
+            idle_timeout=idle_timeout
+        )
         self.detection_engine = DetectionEngine()
+
+        self.enable_ml_detection = enable_ml_detection
+        self.ml_min_confidence = ml_min_confidence
+
+        self.ml_detector = None
+
+        if self.enable_ml_detection:
+            detector = SupervisedIntrusionDetectorV6()
+            detector.load_model()
+            self.ml_detector = detector
+            logger.warning(
+                "Experimental V6 live detection enabled. "
+                "Independent-day validation is still required."
+            )
 
         self._sniffer = None
         self._lock = Lock()
@@ -60,7 +82,7 @@ class NIDSService:
                 self._alerts = self._alerts[-self.max_alerts:]
 
     def process_packet(self, packet):
-        """Process a captured IP packet without crashing the capture callback."""
+        """Process a captured IP packet safely."""
         try:
             if IP not in packet:
                 return
@@ -76,14 +98,17 @@ class NIDSService:
                 src_port = int(packet[TCP].sport)
                 dst_port = int(packet[TCP].dport)
                 tcp_flags = int(packet[TCP].flags)
+
                 syn_count = int(
                     bool(tcp_flags & 0x02)
                     and not bool(tcp_flags & 0x10)
                 )
+
             elif UDP in packet:
                 protocol = 17
                 src_port = int(packet[UDP].sport)
                 dst_port = int(packet[UDP].dport)
+
             else:
                 protocol = int(ip_layer.proto)
 
@@ -107,6 +132,7 @@ class NIDSService:
                 "packet_count": 1,
             }
 
+            # Existing rule-based detection remains unchanged.
             self._store_alerts(
                 self.detection_engine.analyze_flow(event)
             )
@@ -114,29 +140,92 @@ class NIDSService:
         except Exception:
             logger.exception("Failed to process captured packet")
 
+    def _analyze_ml_flow(self, flow):
+        """Run V6 prediction on a completed flow."""
+        if self.ml_detector is None:
+            return
+
+        try:
+            result = self.ml_detector.predict_flow(flow)
+
+            prediction = result["prediction"]
+            confidence = result["confidence"]
+
+            if prediction.upper() == "BENIGN":
+                return
+
+            if confidence < self.ml_min_confidence:
+                return
+
+            alert = {
+                "alert_type": "ML_INTRUSION_DETECTED",
+                "source": "supervised_v6",
+                "severity": "HIGH",
+                "category": prediction,
+                "message": (
+                    f"V6 classified network flow as {prediction}"
+                ),
+                "src_ip": flow.get("src_ip"),
+                "dst_ip": flow.get("dst_ip"),
+                "src_port": flow.get("src_port"),
+                "dst_port": flow.get("dst_port"),
+                "protocol": flow.get("protocol"),
+                "confidence": round(confidence, 4),
+                "is_attack": True,
+                "experimental": True,
+            }
+
+            self._store_alerts([alert])
+
+            logger.info(
+                "V6 prediction: %s (confidence %.4f)",
+                prediction,
+                confidence,
+            )
+
+        except Exception:
+            # ML errors must never stop packet capture.
+            logger.exception("V6 flow prediction failed")
+
     def _process_expired_flows(self, expired_flows):
         for flow in expired_flows:
             try:
-                alerts = self.detection_engine.analyze_completed_flow(flow)
+                # Existing rule-based completed-flow analysis.
+                alerts = (
+                    self.detection_engine.analyze_completed_flow(flow)
+                )
                 self._store_alerts(alerts)
-            except (TypeError, ValueError, KeyError):
+
+                # Additional optional ML analysis.
+                self._analyze_ml_flow(flow)
+
+            except Exception:
                 logger.exception("Completed-flow analysis failed")
 
     def _cleanup_worker(self):
         while not self._cleanup_stop.wait(self.cleanup_interval):
             try:
                 expired = self.flow_aggregator.expire_idle_flows()
+
                 if expired:
-                    logger.info("Expired %d inactive flows", len(expired))
+                    logger.info(
+                        "Expired %d inactive flows",
+                        len(expired),
+                    )
                     self._process_expired_flows(expired)
+
             except Exception:
                 logger.exception("NIDS cleanup cycle failed")
 
     def _start_cleanup_worker(self):
-        if self._cleanup_thread and self._cleanup_thread.is_alive():
+        if (
+            self._cleanup_thread
+            and self._cleanup_thread.is_alive()
+        ):
             return
 
         self._cleanup_stop.clear()
+
         self._cleanup_thread = Thread(
             target=self._cleanup_worker,
             name="NIDS-Flow-Cleanup",
@@ -148,8 +237,11 @@ class NIDSService:
         with self._lock:
             if self._running:
                 return
+
             if self._sniffer is not None:
-                raise RuntimeError("Previous capture instance is not cleaned up")
+                raise RuntimeError(
+                    "Previous capture instance is not cleaned up"
+                )
 
             self._cleanup_stop.clear()
             sniffer = None
@@ -174,14 +266,23 @@ class NIDSService:
                 sniffer.start()
 
                 if not capture_ready.wait(timeout=5):
-                    raise TimeoutError("Packet capture initialization timed out")
+                    raise TimeoutError(
+                        "Packet capture initialization timed out"
+                    )
 
-                capture_error = getattr(sniffer, "exception", None)
+                capture_error = getattr(
+                    sniffer, "exception", None
+                )
+
                 if capture_error:
-                    raise RuntimeError("Packet capture initialization failed") from capture_error
+                    raise RuntimeError(
+                        "Packet capture initialization failed"
+                    ) from capture_error
 
                 if not sniffer.running:
-                    raise RuntimeError("Scapy capture thread is not running")
+                    raise RuntimeError(
+                        "Scapy capture thread is not running"
+                    )
 
                 self._running = True
                 self._start_cleanup_worker()
@@ -195,11 +296,14 @@ class NIDSService:
                     try:
                         sniffer.stop(join=True)
                     except Exception:
-                        logger.exception("Failed to stop partially initialized sniffer")
+                        logger.exception(
+                            "Failed to stop partially initialized sniffer"
+                        )
+
                 raise
 
     def stop(self):
-        """Stop capture, wait for cleanup, and process remaining flows."""
+        """Stop capture and process remaining flows."""
         self._cleanup_stop.set()
 
         with self._lock:
@@ -212,13 +316,18 @@ class NIDSService:
         try:
             if sniffer is not None and sniffer.running:
                 sniffer.stop(join=True)
+
         except Exception as error:
             stop_error = error
             logger.exception("Failed to stop packet capture")
+
         finally:
             cleanup_thread = self._cleanup_thread
 
-            if cleanup_thread is not None and cleanup_thread.is_alive():
+            if (
+                cleanup_thread is not None
+                and cleanup_thread.is_alive()
+            ):
                 cleanup_thread.join()
 
             self._cleanup_thread = None
@@ -230,7 +339,9 @@ class NIDSService:
                 self._process_expired_flows(remaining)
 
         if stop_error is not None:
-            raise RuntimeError("NIDS packet capture did not stop cleanly") from stop_error
+            raise RuntimeError(
+                "NIDS packet capture did not stop cleanly"
+            ) from stop_error
 
     def get_active_flows(self) -> list[dict]:
         return self.flow_aggregator.get_active_flows()

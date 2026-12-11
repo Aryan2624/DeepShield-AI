@@ -1,0 +1,373 @@
+
+import json
+import sqlite3
+from pathlib import Path
+from uuid import uuid4
+from datetime import datetime, timezone, timedelta
+from typing import Any
+from collections import Counter
+
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = BASE_DIR / "data"
+DB_PATH = DATA_DIR / "deepshield.db"
+
+
+def get_connection():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    connection = sqlite3.connect(
+        str(DB_PATH),
+        timeout=10,
+    )
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def init_db():
+    with get_connection() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS security_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                timestamp TEXT NOT NULL,
+                risk_score INTEGER NOT NULL,
+                severity TEXT NOT NULL,
+                threat_detected INTEGER NOT NULL,
+                detectors_triggered TEXT NOT NULL,
+                corroboration_bonus INTEGER NOT NULL,
+                reasons TEXT NOT NULL,
+                findings TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'OPEN',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_alerts_severity
+            ON security_alerts(severity)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_alerts_status
+            ON security_alerts(status)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_alerts_timestamp
+            ON security_alerts(timestamp)
+        """)
+
+
+def serialize_alert(row):
+    if row is None:
+        return None
+
+    alert = dict(row)
+
+    alert["threat_detected"] = bool(
+        alert["threat_detected"]
+    )
+
+    alert["detectors_triggered"] = json.loads(
+        alert["detectors_triggered"]
+    )
+
+    alert["reasons"] = json.loads(
+        alert["reasons"]
+    )
+
+    alert["findings"] = json.loads(
+        alert["findings"]
+    )
+
+    return alert
+
+
+def create_alert(event: dict[str, Any]) -> dict[str, Any]:
+    init_db()
+
+    event_id = str(uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO security_alerts (
+                event_id,
+                timestamp,
+                risk_score,
+                severity,
+                threat_detected,
+                detectors_triggered,
+                corroboration_bonus,
+                reasons,
+                findings,
+                status,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
+            """,
+            (
+                event_id,
+                event["timestamp"],
+                event["risk_score"],
+                event["severity"],
+                int(event["threat_detected"]),
+                json.dumps(event["detectors_triggered"]),
+                event["corroboration_bonus"],
+                json.dumps(event["reasons"]),
+                json.dumps(event["findings"]),
+                now,
+                now,
+            ),
+        )
+
+        row = conn.execute(
+            """
+            SELECT *
+            FROM security_alerts
+            WHERE event_id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+
+    return serialize_alert(row)
+
+
+def list_alerts(
+    limit: int = 50,
+    offset: int = 0,
+    severity: str | None = None,
+    status: str | None = None,
+):
+    init_db()
+
+    conditions = []
+    params = []
+
+    if severity:
+        conditions.append("severity = ?")
+        params.append(severity.upper())
+
+    if status:
+        conditions.append("status = ?")
+        params.append(status.upper())
+
+    where_clause = (
+        "WHERE " + " AND ".join(conditions)
+        if conditions else ""
+    )
+
+    with get_connection() as conn:
+        total = conn.execute(
+            f"""
+            SELECT COUNT(*)
+            FROM security_alerts
+            {where_clause}
+            """,
+            params,
+        ).fetchone()[0]
+
+        rows = conn.execute(
+            f"""
+            SELECT *
+            FROM security_alerts
+            {where_clause}
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            params + [limit, offset],
+        ).fetchall()
+
+    return {
+        "items": [
+            serialize_alert(row)
+            for row in rows
+        ],
+        "total": total,
+    }
+
+
+def get_alert(alert_id: int):
+    init_db()
+
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT *
+            FROM security_alerts
+            WHERE id = ?
+            """,
+            (alert_id,),
+        ).fetchone()
+
+    return serialize_alert(row)
+
+
+def update_alert_status(
+    alert_id: int,
+    new_status: str,
+):
+    init_db()
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE security_alerts
+            SET status = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_status, now, alert_id),
+        )
+
+        if cursor.rowcount == 0:
+            return None
+
+        row = conn.execute(
+            """
+            SELECT *
+            FROM security_alerts
+            WHERE id = ?
+            """,
+            (alert_id,),
+        ).fetchone()
+
+    return serialize_alert(row)
+
+
+def get_alert_analytics(days: int = 7):
+    init_db()
+
+    now = datetime.now(timezone.utc)
+
+    start_date = (
+        now.date() - timedelta(days=days - 1)
+    )
+
+    cutoff = datetime.combine(
+        start_date,
+        datetime.min.time(),
+        tzinfo=timezone.utc,
+    ).isoformat()
+
+    with get_connection() as conn:
+        all_time_total = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM security_alerts
+            """
+        ).fetchone()[0]
+
+        rows = conn.execute(
+            """
+            SELECT
+                timestamp,
+                risk_score,
+                severity,
+                status,
+                detectors_triggered
+            FROM security_alerts
+            WHERE timestamp >= ?
+            ORDER BY timestamp ASC
+            """,
+            (cutoff,),
+        ).fetchall()
+
+        critical_rows = conn.execute(
+            """
+            SELECT
+                id,
+                event_id,
+                timestamp,
+                risk_score,
+                severity,
+                status
+            FROM security_alerts
+            WHERE severity = 'CRITICAL'
+            ORDER BY id DESC
+            LIMIT 5
+            """
+        ).fetchall()
+
+    severity_counts = Counter()
+    status_counts = Counter()
+    detector_counts = Counter()
+    daily_counts = Counter()
+
+    risk_scores = []
+
+    for row in rows:
+        severity_counts[row["severity"]] += 1
+        status_counts[row["status"]] += 1
+        risk_scores.append(row["risk_score"])
+
+        day = row["timestamp"][:10]
+        daily_counts[day] += 1
+
+        try:
+            detectors = json.loads(
+                row["detectors_triggered"]
+            )
+            detector_counts.update(detectors)
+
+        except (TypeError, ValueError):
+            continue
+
+    severity_distribution = {
+        level: severity_counts.get(level, 0)
+        for level in [
+            "SAFE",
+            "LOW",
+            "MEDIUM",
+            "HIGH",
+            "CRITICAL",
+        ]
+    }
+
+    status_distribution = {
+        state: status_counts.get(state, 0)
+        for state in [
+            "OPEN",
+            "ACKNOWLEDGED",
+            "RESOLVED",
+        ]
+    }
+
+    daily_trend = []
+
+    for i in range(days):
+        day = start_date + timedelta(days=i)
+        day_string = day.isoformat()
+
+        daily_trend.append({
+            "date": day_string,
+            "alerts": daily_counts.get(day_string, 0),
+        })
+
+    average_risk = (
+        round(
+            sum(risk_scores) / len(risk_scores),
+            2,
+        )
+        if risk_scores else 0
+    )
+
+    return {
+        "period_days": days,
+        "all_time_alerts": all_time_total,
+        "alerts_in_period": len(rows),
+        "average_risk_score": average_risk,
+        "severity_distribution": severity_distribution,
+        "status_distribution": status_distribution,
+        "detector_distribution": dict(detector_counts),
+        "daily_trend": daily_trend,
+        "recent_critical_alerts": [
+            dict(row)
+            for row in critical_rows
+        ],
+    }

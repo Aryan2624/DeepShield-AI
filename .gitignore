@@ -60,3 +60,11 @@ backend/ml/saved_models/*
 # Diagnostic output
 backend/nids_error.txt
 backend/pytest_error.txt
+# Local databases and runtime data
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Local backup files
+*_backup.*
