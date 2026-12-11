@@ -1,3 +1,4 @@
+
 import axios from "axios";
 
 const API_BASE_URL =
@@ -11,11 +12,13 @@ const api = axios.create({
   },
 });
 
+// Backend health
 export async function getHealthStatus() {
   const response = await api.get("/api/health");
   return response.data;
 }
 
+// URL Scanner
 export async function analyzeUrl(url) {
   const response = await api.post("/api/url/analyze", {
     url,
@@ -24,6 +27,7 @@ export async function analyzeUrl(url) {
   return response.data;
 }
 
+// Phishing Scanner
 export async function analyzePhishingMessage(
   message,
   subject = ""
@@ -32,6 +36,50 @@ export async function analyzePhishingMessage(
     subject: subject || null,
     message,
   });
+
+  return response.data;
+}
+
+// Risk Analytics
+export async function getRiskAnalytics(days = 7) {
+  const response = await api.get("/api/risk/analytics", {
+    params: { days },
+  });
+
+  return response.data;
+}
+
+// Security Alerts
+export async function getRiskAlerts({
+  limit = 10,
+  offset = 0,
+  severity,
+  status,
+} = {}) {
+  const params = { limit, offset };
+
+  if (severity) params.severity = severity;
+  if (status) params.status = status;
+
+  const response = await api.get("/api/risk/alerts", {
+    params,
+  });
+
+  return response.data;
+}
+
+// Individual Security Alert
+export async function getRiskAlert(alertId) {
+  const response = await api.get(`/api/risk/alerts/${alertId}`);
+  return response.data;
+}
+
+// Update Security Alert Status
+export async function updateAlertStatus(alertId, status) {
+  const response = await api.patch(
+    `/api/risk/alerts/${alertId}/status`,
+    { status }
+  );
 
   return response.data;
 }
