@@ -30,6 +30,7 @@ def init_db():
             CREATE TABLE IF NOT EXISTS security_alerts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 event_id TEXT NOT NULL UNIQUE,
+                source_fingerprint TEXT,
                 timestamp TEXT NOT NULL,
                 risk_score INTEGER NOT NULL,
                 severity TEXT NOT NULL,
@@ -42,6 +43,27 @@ def init_db():
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
+        """)
+
+        # Migrate existing databases without deleting existing alerts.
+        columns = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(security_alerts)"
+            ).fetchall()
+        }
+
+        if "source_fingerprint" not in columns:
+            conn.execute("""
+                ALTER TABLE security_alerts
+                ADD COLUMN source_fingerprint TEXT
+            """)
+
+        # Prevent duplicate NIDS events from being inserted.
+        conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_alerts_source_fingerprint
+            ON security_alerts(source_fingerprint)
         """)
 
         conn.execute("""
@@ -85,54 +107,108 @@ def serialize_alert(row):
     return alert
 
 
-def create_alert(event: dict[str, Any]) -> dict[str, Any]:
+def create_alert(
+    event: dict[str, Any],
+    source_fingerprint: str | None = None,
+) -> dict[str, Any]:
     init_db()
 
     event_id = str(uuid4())
     now = datetime.now(timezone.utc).isoformat()
 
     with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO security_alerts (
-                event_id,
-                timestamp,
-                risk_score,
-                severity,
-                threat_detected,
-                detectors_triggered,
-                corroboration_bonus,
-                reasons,
-                findings,
-                status,
-                created_at,
-                updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
-            """,
-            (
-                event_id,
-                event["timestamp"],
-                event["risk_score"],
-                event["severity"],
-                int(event["threat_detected"]),
-                json.dumps(event["detectors_triggered"]),
-                event["corroboration_bonus"],
-                json.dumps(event["reasons"]),
-                json.dumps(event["findings"]),
-                now,
-                now,
-            ),
-        )
 
-        row = conn.execute(
-            """
-            SELECT *
-            FROM security_alerts
-            WHERE event_id = ?
-            """,
-            (event_id,),
-        ).fetchone()
+        if source_fingerprint:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO security_alerts (
+                    event_id,
+                    source_fingerprint,
+                    timestamp,
+                    risk_score,
+                    severity,
+                    threat_detected,
+                    detectors_triggered,
+                    corroboration_bonus,
+                    reasons,
+                    findings,
+                    status,
+                    created_at,
+                    updated_at
+                )
+                VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?
+                )
+                """,
+                (
+                    event_id,
+                    source_fingerprint,
+                    event["timestamp"],
+                    event["risk_score"],
+                    event["severity"],
+                    int(event["threat_detected"]),
+                    json.dumps(event["detectors_triggered"]),
+                    event["corroboration_bonus"],
+                    json.dumps(event["reasons"]),
+                    json.dumps(event["findings"]),
+                    now,
+                    now,
+                ),
+            )
+
+            row = conn.execute(
+                """
+                SELECT *
+                FROM security_alerts
+                WHERE source_fingerprint = ?
+                """,
+                (source_fingerprint,),
+            ).fetchone()
+
+        else:
+            conn.execute(
+                """
+                INSERT INTO security_alerts (
+                    event_id,
+                    timestamp,
+                    risk_score,
+                    severity,
+                    threat_detected,
+                    detectors_triggered,
+                    corroboration_bonus,
+                    reasons,
+                    findings,
+                    status,
+                    created_at,
+                    updated_at
+                )
+                VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?
+                )
+                """,
+                (
+                    event_id,
+                    event["timestamp"],
+                    event["risk_score"],
+                    event["severity"],
+                    int(event["threat_detected"]),
+                    json.dumps(event["detectors_triggered"]),
+                    event["corroboration_bonus"],
+                    json.dumps(event["reasons"]),
+                    json.dumps(event["findings"]),
+                    now,
+                    now,
+                ),
+            )
+
+            row = conn.execute(
+                """
+                SELECT *
+                FROM security_alerts
+                WHERE event_id = ?
+                """,
+                (event_id,),
+            ).fetchone()
 
     return serialize_alert(row)
 

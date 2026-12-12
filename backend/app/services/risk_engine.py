@@ -1,9 +1,18 @@
 
+import ipaddress
 from datetime import datetime, timezone
 from typing import Any
 
 
 SUPPORTED_SOURCES = {"url", "phishing", "nids"}
+
+# Policy-based representative scores, NOT ML confidence probabilities.
+NIDS_SEVERITY_SCORES = {
+    "LOW": 35,
+    "MEDIUM": 55,
+    "HIGH": 75,
+    "CRITICAL": 95,
+}
 
 
 def get_severity(score: int) -> str:
@@ -18,11 +27,27 @@ def get_severity(score: int) -> str:
     return "CRITICAL"
 
 
+def normalize_ip(value: Any) -> str | None:
+    if value is None:
+        return None
+
+    try:
+        return str(ipaddress.ip_address(str(value).strip()))
+    except (ValueError, TypeError):
+        return None
+
+
 def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
     source = str(finding.get("source", "")).lower()
 
     if source not in SUPPORTED_SOURCES:
         raise ValueError(f"Unsupported detection source: {source}")
+
+    evidence = finding.get("evidence", {})
+    if not isinstance(evidence, dict):
+        evidence = {}
+
+    score_basis = "detector_score"
 
     if source == "url":
         detected = finding.get("status") == "THREAT"
@@ -35,14 +60,49 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
         category = "Phishing message"
 
     else:
-        detected = finding.get("is_attack") is True
-        raw_score = (
-            float(finding.get("confidence", 0)) * 100
-            if detected else 0
+        category = (
+            finding.get("attack_type")
+            or finding.get("category")
+            or finding.get("prediction")
+            or "Network intrusion"
         )
-        category = finding.get("category") or finding.get(
-            "prediction", "Network intrusion"
-        )
+
+        if finding.get("is_attack") is True:
+            detected = True
+
+            if finding.get("confidence") is not None:
+                raw_score = float(finding["confidence"]) * 100
+                score_basis = "ml_confidence"
+            else:
+                severity = str(finding.get("severity", "")).upper()
+                if severity not in NIDS_SEVERITY_SCORES:
+                    raise ValueError(
+                        "NIDS ML finding requires confidence or "
+                        "a recognized severity."
+                    )
+                raw_score = NIDS_SEVERITY_SCORES[severity]
+                score_basis = "severity_policy"
+
+        elif finding.get("is_attack") is False:
+            detected = False
+            raw_score = 0
+
+        elif finding.get("attack_type"):
+            severity = str(finding.get("severity", "")).upper()
+
+            if severity not in NIDS_SEVERITY_SCORES:
+                raise ValueError(
+                    "Rule-based NIDS alert requires a recognized severity."
+                )
+
+            detected = True
+            raw_score = NIDS_SEVERITY_SCORES[severity]
+            score_basis = "severity_policy"
+
+        else:
+            raise ValueError(
+                "NIDS finding must contain is_attack or attack_type."
+            )
 
     try:
         score = int(round(float(raw_score)))
@@ -55,13 +115,44 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(signals, list):
         signals = []
 
-    return {
+    normalized = {
         "source": source,
         "detected": detected,
         "source_score": score,
+        "score_basis": score_basis,
         "category": str(category),
         "signals": [str(signal) for signal in signals],
     }
+
+    if source == "nids":
+        src_ip = normalize_ip(
+            finding.get("src_ip") or finding.get("source_ip")
+        )
+        dst_ip = normalize_ip(finding.get("dst_ip"))
+
+        if src_ip:
+            normalized["src_ip"] = src_ip
+
+        if dst_ip:
+            normalized["dst_ip"] = dst_ip
+
+        if finding.get("severity"):
+            normalized["original_severity"] = str(
+                finding["severity"]
+            ).upper()
+
+        if finding.get("description"):
+            normalized["description"] = str(finding["description"])
+
+        if evidence:
+            normalized["evidence"] = evidence
+
+        if finding.get("timestamp"):
+            normalized["original_timestamp"] = str(
+                finding["timestamp"]
+            )
+
+    return normalized
 
 
 def calculate_risk(findings: list[dict[str, Any]]) -> dict[str, Any]:
@@ -72,13 +163,11 @@ def calculate_risk(findings: list[dict[str, Any]]) -> dict[str, Any]:
 
     detected = [item for item in normalized if item["detected"]]
 
-    # Use the highest individual detector score as the base.
     base_score = max(
         (item["source_score"] for item in normalized),
         default=0,
     )
 
-    # Independent detector agreement adds a transparent corroboration bonus.
     detected_sources = {item["source"] for item in detected}
     corroboration_bonus = 10 if len(detected_sources) >= 2 else 0
 
@@ -86,11 +175,13 @@ def calculate_risk(findings: list[dict[str, Any]]) -> dict[str, Any]:
     severity = get_severity(risk_score)
 
     reasons = []
+
     for item in detected:
         reasons.append(
             f"{item['source'].upper()} detector identified "
             f"{item['category']} (source score: "
-            f"{item['source_score']}/100)."
+            f"{item['source_score']}/100; "
+            f"basis: {item['score_basis']})."
         )
         reasons.extend(item["signals"])
 
@@ -114,6 +205,7 @@ def calculate_risk(findings: list[dict[str, Any]]) -> dict[str, Any]:
         "findings": normalized,
         "score_note": (
             "Policy-based SOC risk score, not a calibrated probability "
-            "or measured model accuracy."
+            "or measured model accuracy. NIDS severity scores are "
+            "policy mappings, not ML confidence."
         ),
     }
