@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, HTTPException
 
 from app.schemas.phishing_analysis import (
@@ -7,6 +8,7 @@ from app.schemas.phishing_analysis import (
 from app.services.phishing_detection_service import (
     analyze_phishing_message,
 )
+from app.services.risk_integration import record_detection
 
 
 router = APIRouter(
@@ -22,9 +24,7 @@ router = APIRouter(
 def analyze_phishing(
     request: PhishingAnalysisRequest,
 ):
-    """
-    Analyze an email or message for phishing-related threats.
-    """
+    """Analyze an email or message for phishing-related threats."""
 
     try:
         result = analyze_phishing_message(
@@ -32,15 +32,14 @@ def analyze_phishing(
             subject=request.subject,
         )
 
+        record_detection(
+            source="phishing",
+            result=result,
+        )
+
         return result
 
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        ) from exc
-
-    except TypeError as exc:
+    except (ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=400,
             detail=str(exc),

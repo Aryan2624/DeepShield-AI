@@ -1,7 +1,8 @@
 
+import logging
+from datetime import datetime, timezone
 from threading import Event, Lock, Thread
 from typing import Optional
-import logging
 
 from scapy.all import AsyncSniffer, IP, TCP, UDP, resolve_iface
 
@@ -10,6 +11,9 @@ from ml.intrusion_detection.detection_engine import DetectionEngine
 from ml.intrusion_detection.supervised_detector_v6 import (
     SupervisedIntrusionDetectorV6,
 )
+
+from app.services.risk_integration import record_detection
+
 
 logger = logging.getLogger("deepshield.nids")
 
@@ -72,6 +76,7 @@ class NIDSService:
             return self._running
 
     def _store_alerts(self, alerts):
+        """Store NIDS alerts and submit them to the unified risk engine."""
         if not alerts:
             return
 
@@ -80,6 +85,18 @@ class NIDSService:
 
             if len(self._alerts) > self.max_alerts:
                 self._alerts = self._alerts[-self.max_alerts:]
+
+        # Database failures must never interrupt packet capture.
+        for alert in alerts:
+            try:
+                record_detection(
+                    source="nids",
+                    result=alert,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to submit NIDS alert to Unified Risk Engine"
+                )
 
     def process_packet(self, packet):
         """Process a captured IP packet safely."""
@@ -132,7 +149,6 @@ class NIDSService:
                 "packet_count": 1,
             }
 
-            # Existing rule-based detection remains unchanged.
             self._store_alerts(
                 self.detection_engine.analyze_flow(event)
             )
@@ -165,6 +181,7 @@ class NIDSService:
                 "message": (
                     f"V6 classified network flow as {prediction}"
                 ),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "src_ip": flow.get("src_ip"),
                 "dst_ip": flow.get("dst_ip"),
                 "src_port": flow.get("src_port"),
@@ -184,19 +201,16 @@ class NIDSService:
             )
 
         except Exception:
-            # ML errors must never stop packet capture.
             logger.exception("V6 flow prediction failed")
 
     def _process_expired_flows(self, expired_flows):
         for flow in expired_flows:
             try:
-                # Existing rule-based completed-flow analysis.
                 alerts = (
                     self.detection_engine.analyze_completed_flow(flow)
                 )
                 self._store_alerts(alerts)
 
-                # Additional optional ML analysis.
                 self._analyze_ml_flow(flow)
 
             except Exception:
