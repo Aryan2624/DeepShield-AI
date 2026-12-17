@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-SUPPORTED_SOURCES = {"url", "phishing", "nids"}
+SUPPORTED_SOURCES = {"url", "phishing", "nids", "anomaly"}
 
 # Policy-based representative scores, NOT ML confidence probabilities.
 NIDS_SEVERITY_SCORES = {
@@ -13,6 +13,9 @@ NIDS_SEVERITY_SCORES = {
     "HIGH": 75,
     "CRITICAL": 95,
 }
+
+# Anomaly alerts indicate unusual behaviour, not confirmed attacks.
+ANOMALY_POLICY_SCORE = 65
 
 
 def get_severity(score: int) -> str:
@@ -58,6 +61,12 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
         detected = finding.get("status") == "THREAT"
         raw_score = finding.get("risk_score", 0)
         category = "Phishing message"
+
+    elif source == "anomaly":
+        detected = finding.get("is_anomaly") is True
+        raw_score = ANOMALY_POLICY_SCORE if detected else 0
+        category = finding.get("category") or "Unusual network flow"
+        score_basis = "anomaly_policy"
 
     else:
         category = (
@@ -124,7 +133,7 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
         "signals": [str(signal) for signal in signals],
     }
 
-    if source == "nids":
+    if source in {"nids", "anomaly"}:
         src_ip = normalize_ip(
             finding.get("src_ip") or finding.get("source_ip")
         )
@@ -135,6 +144,17 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
 
         if dst_ip:
             normalized["dst_ip"] = dst_ip
+
+        for field in (
+            "src_port",
+            "dst_port",
+            "protocol",
+            "anomaly_score",
+            "decision_score",
+            "threshold",
+        ):
+            if finding.get(field) is not None:
+                normalized[field] = finding[field]
 
         if finding.get("severity"):
             normalized["original_severity"] = str(
@@ -177,12 +197,19 @@ def calculate_risk(findings: list[dict[str, Any]]) -> dict[str, Any]:
     reasons = []
 
     for item in detected:
-        reasons.append(
-            f"{item['source'].upper()} detector identified "
-            f"{item['category']} (source score: "
-            f"{item['source_score']}/100; "
-            f"basis: {item['score_basis']})."
-        )
+        if item["source"] == "anomaly":
+            reasons.append(
+                "ANOMALY detector identified unusual network behaviour; "
+                "this is not confirmation of a malicious attack."
+            )
+        else:
+            reasons.append(
+                f"{item['source'].upper()} detector identified "
+                f"{item['category']} (source score: "
+                f"{item['source_score']}/100; "
+                f"basis: {item['score_basis']})."
+            )
+
         reasons.extend(item["signals"])
 
     if corroboration_bonus:
@@ -206,6 +233,6 @@ def calculate_risk(findings: list[dict[str, Any]]) -> dict[str, Any]:
         "score_note": (
             "Policy-based SOC risk score, not a calibrated probability "
             "or measured model accuracy. NIDS severity scores are "
-            "policy mappings, not ML confidence."
+            "policy mappings. Anomaly scores are not probabilities."
         ),
     }

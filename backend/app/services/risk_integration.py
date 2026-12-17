@@ -6,6 +6,16 @@ from app.services.risk_engine import calculate_risk
 from app.database.alert_repository import create_alert
 
 
+def _create_fingerprint(identity: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            identity,
+            sort_keys=True,
+            default=str,
+        ).encode()
+    ).hexdigest()
+
+
 def record_detection(source: str, result: dict) -> dict:
     finding = dict(result)
     finding["source"] = source
@@ -39,14 +49,22 @@ def record_detection(source: str, result: dict) -> dict:
                 "timestamp": finding.get("timestamp"),
                 "evidence": finding.get("evidence"),
             }
+            fingerprint = _create_fingerprint(identity)
 
-            fingerprint = hashlib.sha256(
-                json.dumps(
-                    identity,
-                    sort_keys=True,
-                    default=str,
-                ).encode()
-            ).hexdigest()
+        elif source == "anomaly":
+            identity = {
+                "source": "anomaly",
+                "src_ip": finding.get("src_ip")
+                or finding.get("source_ip"),
+                "dst_ip": finding.get("dst_ip"),
+                "src_port": finding.get("src_port"),
+                "dst_port": finding.get("dst_port"),
+                "protocol": finding.get("protocol"),
+                "timestamp": finding.get("timestamp"),
+                "first_seen": finding.get("first_seen"),
+                "last_seen": finding.get("last_seen"),
+            }
+            fingerprint = _create_fingerprint(identity)
 
         saved_alert = create_alert(
             risk_event,

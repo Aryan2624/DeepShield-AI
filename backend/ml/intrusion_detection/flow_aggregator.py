@@ -67,13 +67,13 @@ class NetworkFlow:
     @property
     def forward_reverse_byte_ratio(self) -> float:
         if self.reverse_byte_count == 0:
-            return float(self.forward_byte_count) if self.forward_byte_count else 0.0
+            return 0.0
         return self.forward_byte_count / self.reverse_byte_count
 
     @property
     def forward_reverse_packet_ratio(self) -> float:
         if self.reverse_packet_count == 0:
-            return float(self.forward_packet_count) if self.forward_packet_count else 0.0
+            return 0.0
         return self.forward_packet_count / self.reverse_packet_count
 
     def to_dict(self) -> dict:
