@@ -12,13 +12,19 @@ const api = axios.create({
   },
 });
 
-// Backend health
+// ============================================
+// BACKEND HEALTH
+// ============================================
+
 export async function getHealthStatus() {
   const response = await api.get("/api/health");
   return response.data;
 }
 
-// URL Scanner
+// ============================================
+// URL SCANNER
+// ============================================
+
 export async function analyzeUrl(url) {
   const response = await api.post("/api/url/analyze", {
     url,
@@ -27,7 +33,10 @@ export async function analyzeUrl(url) {
   return response.data;
 }
 
-// Phishing Scanner
+// ============================================
+// PHISHING MESSAGE SCANNER
+// ============================================
+
 export async function analyzePhishingMessage(
   message,
   subject = ""
@@ -40,7 +49,10 @@ export async function analyzePhishingMessage(
   return response.data;
 }
 
-// Risk Analytics
+// ============================================
+// UNIFIED RISK ANALYTICS
+// ============================================
+
 export async function getRiskAnalytics(days = 7) {
   const response = await api.get("/api/risk/analytics", {
     params: { days },
@@ -49,7 +61,10 @@ export async function getRiskAnalytics(days = 7) {
   return response.data;
 }
 
-// Security Alerts
+// ============================================
+// SECURITY ALERTS
+// ============================================
+
 export async function getRiskAlerts({
   limit = 10,
   offset = 0,
@@ -68,13 +83,22 @@ export async function getRiskAlerts({
   return response.data;
 }
 
-// Individual Security Alert
+// ============================================
+// INDIVIDUAL SECURITY ALERT
+// ============================================
+
 export async function getRiskAlert(alertId) {
-  const response = await api.get(`/api/risk/alerts/${alertId}`);
+  const response = await api.get(
+    `/api/risk/alerts/${alertId}`
+  );
+
   return response.data;
 }
 
-// Update Security Alert Status
+// ============================================
+// UPDATE SECURITY ALERT STATUS
+// ============================================
+
 export async function updateAlertStatus(alertId, status) {
   const response = await api.patch(
     `/api/risk/alerts/${alertId}/status`,
@@ -83,5 +107,43 @@ export async function updateAlertStatus(alertId, status) {
 
   return response.data;
 }
+
+// ============================================
+// NETWORK INTRUSION DETECTION SYSTEM (NIDS)
+// ============================================
+
+// Get NIDS monitoring status
+export async function getNidsStatus() {
+  const response = await api.get("/api/nids/status");
+  return response.data;
+}
+
+// Get currently active network flows
+export async function getNidsFlows() {
+  const response = await api.get("/api/nids/flows");
+  return response.data;
+}
+
+// Get NIDS detection alerts
+export async function getNidsAlerts() {
+  const response = await api.get("/api/nids/alerts");
+  return response.data;
+}
+
+// Start live packet monitoring
+export async function startNids() {
+  const response = await api.post("/api/nids/start");
+  return response.data;
+}
+
+// Stop live packet monitoring
+export async function stopNids() {
+  const response = await api.post("/api/nids/stop");
+  return response.data;
+}
+
+// ============================================
+// DEFAULT AXIOS INSTANCE
+// ============================================
 
 export default api;
