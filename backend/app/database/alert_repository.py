@@ -1,4 +1,3 @@
-
 import json
 import sqlite3
 from pathlib import Path
@@ -13,6 +12,10 @@ DATA_DIR = BASE_DIR / "data"
 DB_PATH = DATA_DIR / "deepshield.db"
 
 
+# --------------------------------------------------
+# DATABASE CONNECTION
+# --------------------------------------------------
+
 def get_connection():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -20,12 +23,21 @@ def get_connection():
         str(DB_PATH),
         timeout=10,
     )
+
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+
     return connection
 
 
+# --------------------------------------------------
+# DATABASE INITIALIZATION
+# --------------------------------------------------
+
 def init_db():
     with get_connection() as conn:
+
+        # Existing security alerts table
         conn.execute("""
             CREATE TABLE IF NOT EXISTS security_alerts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,7 +57,7 @@ def init_db():
             )
         """)
 
-        # Migrate existing databases without deleting existing alerts.
+        # Migrate existing databases without deleting alerts.
         columns = {
             row["name"]
             for row in conn.execute(
@@ -59,7 +71,7 @@ def init_db():
                 ADD COLUMN source_fingerprint TEXT
             """)
 
-        # Prevent duplicate NIDS events from being inserted.
+        # Existing indexes
         conn.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS
             idx_alerts_source_fingerprint
@@ -81,6 +93,31 @@ def init_db():
             ON security_alerts(timestamp)
         """)
 
+        # New incident action history table.
+        # Each action is stored separately and is not overwritten.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS incident_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                alert_id INTEGER NOT NULL,
+                action_type TEXT NOT NULL,
+                notes TEXT NOT NULL,
+                actor TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (alert_id)
+                    REFERENCES security_alerts(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_incident_actions_alert_id
+            ON incident_actions(alert_id)
+        """)
+
+
+# --------------------------------------------------
+# ALERT SERIALIZATION
+# --------------------------------------------------
 
 def serialize_alert(row):
     if row is None:
@@ -107,10 +144,15 @@ def serialize_alert(row):
     return alert
 
 
+# --------------------------------------------------
+# CREATE ALERT
+# --------------------------------------------------
+
 def create_alert(
     event: dict[str, Any],
     source_fingerprint: str | None = None,
 ) -> dict[str, Any]:
+
     init_db()
 
     event_id = str(uuid4())
@@ -119,6 +161,7 @@ def create_alert(
     with get_connection() as conn:
 
         if source_fingerprint:
+
             conn.execute(
                 """
                 INSERT OR IGNORE INTO security_alerts (
@@ -166,6 +209,7 @@ def create_alert(
             ).fetchone()
 
         else:
+
             conn.execute(
                 """
                 INSERT INTO security_alerts (
@@ -213,12 +257,17 @@ def create_alert(
     return serialize_alert(row)
 
 
+# --------------------------------------------------
+# LIST AND FILTER ALERTS
+# --------------------------------------------------
+
 def list_alerts(
     limit: int = 50,
     offset: int = 0,
     severity: str | None = None,
     status: str | None = None,
 ):
+
     init_db()
 
     conditions = []
@@ -238,6 +287,7 @@ def list_alerts(
     )
 
     with get_connection() as conn:
+
         total = conn.execute(
             f"""
             SELECT COUNT(*)
@@ -267,10 +317,16 @@ def list_alerts(
     }
 
 
+# --------------------------------------------------
+# GET INDIVIDUAL ALERT
+# --------------------------------------------------
+
 def get_alert(alert_id: int):
+
     init_db()
 
     with get_connection() as conn:
+
         row = conn.execute(
             """
             SELECT *
@@ -283,15 +339,21 @@ def get_alert(alert_id: int):
     return serialize_alert(row)
 
 
+# --------------------------------------------------
+# UPDATE ALERT STATUS
+# --------------------------------------------------
+
 def update_alert_status(
     alert_id: int,
     new_status: str,
 ):
+
     init_db()
 
     now = datetime.now(timezone.utc).isoformat()
 
     with get_connection() as conn:
+
         cursor = conn.execute(
             """
             UPDATE security_alerts
@@ -316,7 +378,114 @@ def update_alert_status(
     return serialize_alert(row)
 
 
+# --------------------------------------------------
+# ADD INCIDENT ACTION
+# --------------------------------------------------
+
+def add_incident_action(
+    alert_id: int,
+    action_type: str,
+    notes: str,
+    actor: str | None = None,
+) -> dict[str, Any] | None:
+
+    init_db()
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as conn:
+
+        # Verify that the alert exists.
+        alert = conn.execute(
+            """
+            SELECT id
+            FROM security_alerts
+            WHERE id = ?
+            """,
+            (alert_id,),
+        ).fetchone()
+
+        if alert is None:
+            return None
+
+        cursor = conn.execute(
+            """
+            INSERT INTO incident_actions (
+                alert_id,
+                action_type,
+                notes,
+                actor,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                alert_id,
+                action_type,
+                notes,
+                actor,
+                now,
+            ),
+        )
+
+        row = conn.execute(
+            """
+            SELECT
+                id,
+                alert_id,
+                action_type,
+                notes,
+                actor,
+                created_at
+            FROM incident_actions
+            WHERE id = ?
+            """,
+            (cursor.lastrowid,),
+        ).fetchone()
+
+    return dict(row) if row else None
+
+
+# --------------------------------------------------
+# GET INCIDENT ACTION HISTORY
+# --------------------------------------------------
+
+def get_incident_actions(
+    alert_id: int,
+) -> list[dict[str, Any]]:
+
+    init_db()
+
+    with get_connection() as conn:
+
+        rows = conn.execute(
+            """
+            SELECT
+                id,
+                alert_id,
+                action_type,
+                notes,
+                actor,
+                created_at
+            FROM incident_actions
+            WHERE alert_id = ?
+            ORDER BY id ASC
+            """,
+            (alert_id,),
+        ).fetchall()
+
+    return [
+        dict(row)
+        for row in rows
+    ]
+
+
+# --------------------------------------------------
+# SOC ANALYTICS
+# --------------------------------------------------
+
 def get_alert_analytics(days: int = 7):
+
     init_db()
 
     now = datetime.now(timezone.utc)
@@ -332,6 +501,7 @@ def get_alert_analytics(days: int = 7):
     ).isoformat()
 
     with get_connection() as conn:
+
         all_time_total = conn.execute(
             """
             SELECT COUNT(*)
@@ -378,9 +548,13 @@ def get_alert_analytics(days: int = 7):
     risk_scores = []
 
     for row in rows:
+
         severity_counts[row["severity"]] += 1
         status_counts[row["status"]] += 1
-        risk_scores.append(row["risk_score"])
+
+        risk_scores.append(
+            row["risk_score"]
+        )
 
         day = row["timestamp"][:10]
         daily_counts[day] += 1
@@ -389,6 +563,7 @@ def get_alert_analytics(days: int = 7):
             detectors = json.loads(
                 row["detectors_triggered"]
             )
+
             detector_counts.update(detectors)
 
         except (TypeError, ValueError):
@@ -417,6 +592,7 @@ def get_alert_analytics(days: int = 7):
     daily_trend = []
 
     for i in range(days):
+
         day = start_date + timedelta(days=i)
         day_string = day.isoformat()
 

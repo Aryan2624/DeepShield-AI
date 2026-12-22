@@ -109,6 +109,38 @@ export async function updateAlertStatus(alertId, status) {
 }
 
 // ============================================
+// INCIDENT REPORTS
+// ============================================
+
+// Record an analyst action against an incident
+export async function createIncidentAction(
+  alertId,
+  actionType,
+  notes,
+  actor = null
+) {
+  const response = await api.post(
+    `/api/risk/alerts/${alertId}/actions`,
+    {
+      action_type: actionType,
+      notes,
+      actor,
+    }
+  );
+
+  return response.data;
+}
+
+// Retrieve incident action history
+export async function getIncidentActions(alertId) {
+  const response = await api.get(
+    `/api/risk/alerts/${alertId}/actions`
+  );
+
+  return response.data;
+}
+
+// ============================================
 // NETWORK INTRUSION DETECTION SYSTEM (NIDS)
 // ============================================
 

@@ -2,7 +2,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.services.risk_engine import calculate_risk
 
@@ -12,6 +12,8 @@ from app.database.alert_repository import (
     get_alert,
     update_alert_status,
     get_alert_analytics,
+    add_incident_action,
+    get_incident_actions,
 )
 
 
@@ -29,6 +31,18 @@ class RiskAggregationRequest(BaseModel):
 
 class AlertStatusUpdate(BaseModel):
     status: Literal["OPEN", "ACKNOWLEDGED", "RESOLVED"]
+
+
+class IncidentActionCreate(BaseModel):
+    action_type: Literal[
+        "INVESTIGATION",
+        "CONTAINMENT",
+        "ERADICATION",
+        "RECOVERY",
+        "NOTE",
+    ]
+    notes: str = Field(min_length=1, max_length=5000)
+    actor: str | None = Field(default=None, max_length=120)
 
 
 # Unified Risk Aggregation
@@ -144,6 +158,53 @@ def change_alert_status(
         "success": True,
         "message": "Alert status updated.",
         "data": alert,
+    }
+
+
+# Create Incident Action
+
+@router.post("/alerts/{alert_id}/actions")
+def create_incident_action(
+    alert_id: int,
+    request: IncidentActionCreate,
+):
+    action = add_incident_action(
+        alert_id=alert_id,
+        action_type=request.action_type,
+        notes=request.notes.strip(),
+        actor=request.actor.strip() if request.actor else None,
+    )
+
+    if action is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Alert not found.",
+        )
+
+    return {
+        "success": True,
+        "message": "Incident action recorded.",
+        "data": action,
+    }
+
+
+# Retrieve Incident Action History
+
+@router.get("/alerts/{alert_id}/actions")
+def get_incident_action_history(alert_id: int):
+    alert = get_alert(alert_id)
+
+    if alert is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Alert not found.",
+        )
+
+    actions = get_incident_actions(alert_id)
+
+    return {
+        "success": True,
+        "data": actions,
     }
 
 
