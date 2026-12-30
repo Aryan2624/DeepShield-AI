@@ -1,3 +1,4 @@
+
 @import "tailwindcss";
 
 :root {
@@ -10,26 +11,62 @@
     "Segoe UI",
     sans-serif;
 
-  color: #e2e8f0;
-  background: #020617;
-
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+
+  color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
 html {
-  background: #020617;
+  background: #080812;
 }
 
 body {
-  margin: 0;
-  min-width: 320px;
   min-height: 100vh;
-  background: #020617;
+  background: #080812;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* Dark theme — default */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --app-bg: #080812;
+  --panel-bg: #0d0e19;
+  --surface-bg: #111321;
+  --surface-border: #303342;
+  --app-text: #e8e9f2;
+  --muted-text: #94a3b8;
+  --subtle-text: #64748b;
+}
+
+/* Light theme */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --app-bg: #f3f6fc;
+  --panel-bg: #ffffff;
+  --surface-bg: #f8faff;
+  --surface-border: #dbe2ee;
+  --app-text: #172033;
+  --muted-text: #526078;
+  --subtle-text: #718096;
 }
 
 button,
@@ -37,4 +74,112 @@ input,
 textarea,
 select {
   font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Application shell */
+[data-theme] {
+  color: var(--app-text);
+  background-color: var(--app-bg);
+}
+
+/* Light-mode surfaces */
+[data-theme="light"] .bg-\[\#080812\],
+[data-theme="light"] .bg-\[\#0d0e19\] {
+  background-color: var(--panel-bg) !important;
+}
+
+[data-theme="light"] .bg-\[\#111321\],
+[data-theme="light"] .bg-\[\#10111e\] {
+  background-color: var(--surface-bg) !important;
+}
+
+[data-theme="light"] .bg-\[\#090d1b\] {
+  background-color: #e9eff8 !important;
+}
+
+[data-theme="light"] .bg-\[\#101322\]\/90 {
+  background-color: rgb(255 255 255 / 92%) !important;
+}
+
+[data-theme="light"] .bg-\[\#252738\],
+[data-theme="light"] .bg-\[\#242638\] {
+  background-color: #e2e8f0 !important;
+}
+
+/* Header */
+[data-theme="light"] header.bg-\[\#080812\]\/95 {
+  background-color: #ffffff !important;
+  border-color: #dbe2ee !important;
+}
+
+/* Light-mode borders */
+[data-theme="light"] .border-\[\#303342\],
+[data-theme="light"] .border-\[\#343544\],
+[data-theme="light"] .border-\[\#292b3b\],
+[data-theme="light"] .border-\[\#292b3a\],
+[data-theme="light"] .border-\[\#282a3b\],
+[data-theme="light"] .border-\[\#252637\],
+[data-theme="light"] .border-\[\#202231\] {
+  border-color: var(--surface-border) !important;
+}
+
+/* Light-mode typography */
+[data-theme="light"] .text-\[\#e8e9f2\],
+[data-theme="light"] .text-white,
+[data-theme="light"] .text-slate-100,
+[data-theme="light"] .text-slate-200,
+[data-theme="light"] .text-slate-300 {
+  color: #172033 !important;
+}
+
+[data-theme="light"] .text-slate-400 {
+  color: #526078 !important;
+}
+
+[data-theme="light"] .text-slate-500 {
+  color: #64748b !important;
+}
+
+[data-theme="light"] .text-slate-600 {
+  color: #718096 !important;
+}
+
+/* Recharts — light-mode grid and axes */
+[data-theme="light"] .recharts-cartesian-grid line {
+  stroke: #d5dce8 !important;
+}
+
+[data-theme="light"] .recharts-cartesian-axis-line,
+[data-theme="light"] .recharts-cartesian-axis-tick-line {
+  stroke: #aab5c5 !important;
+}
+
+[data-theme="light"] .recharts-text {
+  fill: #526078 !important;
+}
+
+/* Radar chart */
+[data-theme="light"] .recharts-polar-grid-angle line,
+[data-theme="light"] .recharts-polar-grid-concentric path {
+  stroke: #cbd5e1 !important;
+}
+
+/* Chart tooltip */
+[data-theme="light"] .recharts-default-tooltip {
+  background-color: #ffffff !important;
+  border-color: #dbe2ee !important;
+  color: #172033 !important;
+}
+
+/* Mobile navigation overlay */
+[data-theme="light"] .bg-black\/70 {
+  background-color: rgb(15 23 42 / 35%) !important;
 }

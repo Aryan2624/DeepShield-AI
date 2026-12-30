@@ -1,5 +1,6 @@
 
 import ipaddress
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -47,6 +48,8 @@ def normalize_ip(value: Any) -> str | None:
 
 
 def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(finding, dict):
+        raise ValueError("Each security finding must be a dictionary.")
 
     source = str(finding.get("source", "")).lower()
 
@@ -62,38 +65,24 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
 
     score_basis = "detector_score"
 
-    # =================================================
     # URL DETECTION
-    # =================================================
-
     if source == "url":
-
         detected = finding.get("status") == "THREAT"
         raw_score = finding.get("risk_score", 0)
         category = finding.get("threat_type") or "URL threat"
 
-    # =================================================
     # PHISHING DETECTION
-    # =================================================
-
     elif source == "phishing":
-
         detected = finding.get("status") == "THREAT"
         raw_score = finding.get("risk_score", 0)
         category = "Phishing message"
 
-    # =================================================
     # NETWORK ANOMALY DETECTION
-    # =================================================
-
     elif source == "anomaly":
-
         detected = finding.get("is_anomaly") is True
 
         raw_score = (
-            ANOMALY_POLICY_SCORE
-            if detected
-            else 0
+            ANOMALY_POLICY_SCORE if detected else 0
         )
 
         category = (
@@ -103,12 +92,8 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
 
         score_basis = "anomaly_policy"
 
-    # =================================================
     # UEBA DETECTION
-    # =================================================
-
     elif source == "ueba":
-
         detected = finding.get("detected") is True
 
         raw_score = (
@@ -125,12 +110,8 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
 
         score_basis = "ueba_policy"
 
-    # =================================================
     # NETWORK INTRUSION DETECTION
-    # =================================================
-
     else:
-
         category = (
             finding.get("attack_type")
             or finding.get("category")
@@ -139,19 +120,35 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
         )
 
         if finding.get("is_attack") is True:
-
             detected = True
 
             if finding.get("confidence") is not None:
+                confidence = finding["confidence"]
 
-                raw_score = (
-                    float(finding["confidence"]) * 100
-                )
+                if isinstance(confidence, bool):
+                    raise ValueError(
+                        "NIDS confidence must be numeric."
+                    )
 
+                try:
+                    confidence = float(confidence)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError(
+                        "Invalid NIDS confidence."
+                    )
+
+                if (
+                    not math.isfinite(confidence)
+                    or not 0 <= confidence <= 1
+                ):
+                    raise ValueError(
+                        "NIDS confidence must be between 0 and 1."
+                    )
+
+                raw_score = confidence * 100
                 score_basis = "ml_confidence"
 
             else:
-
                 severity = str(
                     finding.get("severity", "")
                 ).upper()
@@ -166,12 +163,10 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
                 score_basis = "severity_policy"
 
         elif finding.get("is_attack") is False:
-
             detected = False
             raw_score = 0
 
         elif finding.get("attack_type"):
-
             severity = str(
                 finding.get("severity", "")
             ).upper()
@@ -187,22 +182,24 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
             score_basis = "severity_policy"
 
         else:
-
             raise ValueError(
                 "NIDS finding must contain is_attack "
                 "or attack_type."
             )
 
-    # =================================================
     # SCORE VALIDATION
-    # =================================================
-
     try:
+        if isinstance(raw_score, bool):
+            raise ValueError
 
-        score = int(round(float(raw_score)))
+        numeric_score = float(raw_score)
 
-    except (TypeError, ValueError):
+        if not math.isfinite(numeric_score):
+            raise ValueError
 
+        score = int(round(numeric_score))
+
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(
             f"Invalid risk score from {source} detector."
         )
@@ -226,12 +223,8 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
         ],
     }
 
-    # =================================================
     # NETWORK FINDING DETAILS
-    # =================================================
-
     if source in {"nids", "anomaly"}:
-
         src_ip = normalize_ip(
             finding.get("src_ip")
             or finding.get("source_ip")
@@ -255,18 +248,15 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
             "decision_score",
             "threshold",
         ):
-
             if finding.get(field) is not None:
                 normalized[field] = finding[field]
 
         if finding.get("severity"):
-
             normalized["original_severity"] = str(
                 finding["severity"]
             ).upper()
 
         if finding.get("description"):
-
             normalized["description"] = str(
                 finding["description"]
             )
@@ -275,18 +265,12 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
             normalized["evidence"] = evidence
 
         if finding.get("timestamp"):
-
             normalized["original_timestamp"] = str(
                 finding["timestamp"]
             )
 
-    # =================================================
     # UEBA FINDING DETAILS
-    # =================================================
-
     elif source == "ueba":
-
-        # Preserve user identity and behavioral evidence.
         user_id = finding.get("user_id")
 
         if user_id is not None:
@@ -304,30 +288,31 @@ def normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
             "timestamp",
             "severity",
         ):
-
             value = finding.get(field)
 
             if value is not None:
-                normalized[field] = str(value) if field in {
-                    "event_id",
-                    "event_type",
-                    "device_id",
-                    "country",
-                    "resource",
-                    "source_ip",
-                    "rules_triggered",
-                    "timestamp",
-                    "severity",
-                } else value
+                normalized[field] = (
+                    str(value)
+                    if field in {
+                        "event_id",
+                        "event_type",
+                        "device_id",
+                        "country",
+                        "resource",
+                        "source_ip",
+                        "rules_triggered",
+                        "timestamp",
+                        "severity",
+                    }
+                    else value
+                )
 
         if finding.get("reasons"):
-
             normalized["description"] = str(
                 finding["reasons"]
             )
 
         if finding.get("description"):
-
             normalized["description"] = str(
                 finding["description"]
             )
@@ -362,10 +347,12 @@ def calculate_risk(
         if item["detected"]
     ]
 
+    # Only confirmed detector findings contribute to the
+    # aggregate threat score. Benign findings cannot inflate it.
     base_score = max(
         (
             item["source_score"]
-            for item in normalized
+            for item in detected
         ),
         default=0,
     )
@@ -375,11 +362,9 @@ def calculate_risk(
         for item in detected
     }
 
-    corroboration_bonus = (
-        10
-        if len(detected_sources) >= 2
-        else 0
-    )
+    # Cross-detector correlation is not implemented yet.
+    # Do not award a bonus without verified incident correlation.
+    corroboration_bonus = 0
 
     risk_score = min(
         100,
@@ -391,9 +376,7 @@ def calculate_risk(
     reasons = []
 
     for item in detected:
-
         if item["source"] == "anomaly":
-
             reasons.append(
                 "ANOMALY detector identified unusual network "
                 "behaviour; this is not confirmation of "
@@ -401,7 +384,6 @@ def calculate_risk(
             )
 
         elif item["source"] == "ueba":
-
             reasons.append(
                 "UEBA detector identified unusual user "
                 "behaviour: "
@@ -411,7 +393,6 @@ def calculate_risk(
             )
 
         else:
-
             reasons.append(
                 f"{item['source'].upper()} detector identified "
                 f"{item['category']} (source score: "
@@ -421,15 +402,7 @@ def calculate_risk(
 
         reasons.extend(item["signals"])
 
-    if corroboration_bonus:
-
-        reasons.append(
-            "Multiple independent detector sources "
-            "reported threats."
-        )
-
     if not reasons:
-
         reasons.append(
             "No detector reported a confirmed threat."
         )

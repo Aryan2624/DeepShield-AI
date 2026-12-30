@@ -1,3 +1,4 @@
+
 import json
 import sqlite3
 from pathlib import Path
@@ -37,7 +38,6 @@ def get_connection():
 def init_db():
     with get_connection() as conn:
 
-        # Existing security alerts table
         conn.execute("""
             CREATE TABLE IF NOT EXISTS security_alerts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,7 +57,6 @@ def init_db():
             )
         """)
 
-        # Migrate existing databases without deleting alerts.
         columns = {
             row["name"]
             for row in conn.execute(
@@ -71,7 +70,6 @@ def init_db():
                 ADD COLUMN source_fingerprint TEXT
             """)
 
-        # Existing indexes
         conn.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS
             idx_alerts_source_fingerprint
@@ -93,8 +91,6 @@ def init_db():
             ON security_alerts(timestamp)
         """)
 
-        # New incident action history table.
-        # Each action is stored separately and is not overwritten.
         conn.execute("""
             CREATE TABLE IF NOT EXISTS incident_actions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -162,7 +158,7 @@ def create_alert(
 
         if source_fingerprint:
 
-            conn.execute(
+            cursor = conn.execute(
                 """
                 INSERT OR IGNORE INTO security_alerts (
                     event_id,
@@ -179,9 +175,7 @@ def create_alert(
                     created_at,
                     updated_at
                 )
-                VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?
-                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
                 """,
                 (
                     event_id,
@@ -189,7 +183,7 @@ def create_alert(
                     event["timestamp"],
                     event["risk_score"],
                     event["severity"],
-                    int(event["threat_detected"]),
+                    int(bool(event["threat_detected"])),
                     json.dumps(event["detectors_triggered"]),
                     event["corroboration_bonus"],
                     json.dumps(event["reasons"]),
@@ -199,14 +193,103 @@ def create_alert(
                 ),
             )
 
-            row = conn.execute(
-                """
-                SELECT *
-                FROM security_alerts
-                WHERE source_fingerprint = ?
-                """,
-                (source_fingerprint,),
-            ).fetchone()
+            if cursor.rowcount == 0:
+
+                existing = conn.execute(
+                    """
+                    SELECT *
+                    FROM security_alerts
+                    WHERE source_fingerprint = ?
+                    """,
+                    (source_fingerprint,),
+                ).fetchone()
+
+                if existing is None:
+                    raise RuntimeError(
+                        "Duplicate alert detected but existing record was not found."
+                    )
+
+                old = dict(existing)
+
+                # Merge detector names without duplicates.
+                detectors = list(dict.fromkeys(
+                    json.loads(old["detectors_triggered"])
+                    + event["detectors_triggered"]
+                ))
+
+                # Merge reasons without duplicates.
+                reasons = list(dict.fromkeys(
+                    json.loads(old["reasons"])
+                    + event["reasons"]
+                ))
+
+                # Merge findings without duplicate JSON objects.
+                findings = json.loads(old["findings"])
+
+                existing_findings = {
+                    json.dumps(item, sort_keys=True)
+                    for item in findings
+                }
+
+                for finding in event["findings"]:
+                    key = json.dumps(finding, sort_keys=True)
+
+                    if key not in existing_findings:
+                        findings.append(finding)
+                        existing_findings.add(key)
+
+                # Retain the highest observed risk score.
+                old_score = int(old["risk_score"])
+                incoming_score = int(event["risk_score"])
+
+                new_score = max(
+                    old_score,
+                    incoming_score,
+                )
+
+                # Keep severity associated with the highest score.
+                if incoming_score > old_score:
+                    severity = event["severity"]
+                else:
+                    severity = old["severity"]
+
+                conn.execute(
+                    """
+                    UPDATE security_alerts
+                    SET
+                        timestamp = ?,
+                        risk_score = ?,
+                        severity = ?,
+                        threat_detected = ?,
+                        detectors_triggered = ?,
+                        corroboration_bonus = ?,
+                        reasons = ?,
+                        findings = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        max(
+                            old["timestamp"],
+                            event["timestamp"],
+                        ),
+                        new_score,
+                        severity,
+                        int(
+                            bool(old["threat_detected"])
+                            or bool(event["threat_detected"])
+                        ),
+                        json.dumps(detectors),
+                        max(
+                            int(old["corroboration_bonus"]),
+                            int(event["corroboration_bonus"]),
+                        ),
+                        json.dumps(reasons),
+                        json.dumps(findings),
+                        now,
+                        old["id"],
+                    ),
+                )
 
         else:
 
@@ -226,16 +309,14 @@ def create_alert(
                     created_at,
                     updated_at
                 )
-                VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?
-                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
                 """,
                 (
                     event_id,
                     event["timestamp"],
                     event["risk_score"],
                     event["severity"],
-                    int(event["threat_detected"]),
+                    int(bool(event["threat_detected"])),
                     json.dumps(event["detectors_triggered"]),
                     event["corroboration_bonus"],
                     json.dumps(event["reasons"]),
@@ -245,6 +326,17 @@ def create_alert(
                 ),
             )
 
+        if source_fingerprint:
+            row = conn.execute(
+                """
+                SELECT *
+                FROM security_alerts
+                WHERE source_fingerprint = ?
+                """,
+                (source_fingerprint,),
+            ).fetchone()
+
+        else:
             row = conn.execute(
                 """
                 SELECT *
@@ -395,7 +487,6 @@ def add_incident_action(
 
     with get_connection() as conn:
 
-        # Verify that the alert exists.
         alert = conn.execute(
             """
             SELECT id
@@ -487,6 +578,9 @@ def get_incident_actions(
 def get_alert_analytics(days: int = 7):
 
     init_db()
+
+    if days < 1:
+        raise ValueError("days must be at least 1")
 
     now = datetime.now(timezone.utc)
 

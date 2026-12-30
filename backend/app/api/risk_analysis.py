@@ -23,7 +23,9 @@ router = APIRouter(
 )
 
 
-# Request Schemas
+# =====================================================
+# REQUEST SCHEMAS
+# =====================================================
 
 class RiskAggregationRequest(BaseModel):
     findings: list[dict]
@@ -45,7 +47,9 @@ class IncidentActionCreate(BaseModel):
     actor: str | None = Field(default=None, max_length=120)
 
 
-# Unified Risk Aggregation
+# =====================================================
+# UNIFIED RISK AGGREGATION
+# =====================================================
 
 @router.post("/aggregate")
 def aggregate_risk(request: RiskAggregationRequest):
@@ -70,7 +74,9 @@ def aggregate_risk(request: RiskAggregationRequest):
         )
 
 
-# Retrieve and Filter Alerts
+# =====================================================
+# RETRIEVE AND FILTER ALERTS
+# =====================================================
 
 @router.get("/alerts")
 def get_alerts(
@@ -108,8 +114,8 @@ def get_alerts(
     result = list_alerts(
         limit=limit,
         offset=offset,
-        severity=severity,
-        status=status,
+        severity=severity.upper() if severity else None,
+        status=status.upper() if status else None,
     )
 
     return {
@@ -118,7 +124,9 @@ def get_alerts(
     }
 
 
-# Retrieve Individual Alert
+# =====================================================
+# RETRIEVE INDIVIDUAL ALERT
+# =====================================================
 
 @router.get("/alerts/{alert_id}")
 def get_alert_by_id(alert_id: int):
@@ -136,7 +144,9 @@ def get_alert_by_id(alert_id: int):
     }
 
 
-# Update Alert Status
+# =====================================================
+# UPDATE ALERT STATUS
+# =====================================================
 
 @router.patch("/alerts/{alert_id}/status")
 def change_alert_status(
@@ -161,7 +171,9 @@ def change_alert_status(
     }
 
 
-# Create Incident Action
+# =====================================================
+# CREATE INCIDENT ACTION
+# =====================================================
 
 @router.post("/alerts/{alert_id}/actions")
 def create_incident_action(
@@ -188,7 +200,9 @@ def create_incident_action(
     }
 
 
-# Retrieve Incident Action History
+# =====================================================
+# RETRIEVE INCIDENT ACTION HISTORY
+# =====================================================
 
 @router.get("/alerts/{alert_id}/actions")
 def get_incident_action_history(alert_id: int):
@@ -208,7 +222,9 @@ def get_incident_action_history(alert_id: int):
     }
 
 
-# SOC Analytics
+# =====================================================
+# SOC ANALYTICS
+# =====================================================
 
 @router.get("/analytics")
 def risk_analytics(

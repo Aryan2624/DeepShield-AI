@@ -7,9 +7,7 @@ from app.database.alert_repository import create_alert
 
 
 def _create_fingerprint(identity: dict) -> str:
-    """
-    Generate a deterministic fingerprint for alert deduplication.
-    """
+    """Generate a deterministic fingerprint for alert deduplication."""
 
     return hashlib.sha256(
         json.dumps(
@@ -26,7 +24,10 @@ def record_detection(source: str, result: dict) -> dict:
     and persist qualifying security alerts.
     """
 
-    source = str(source).lower()
+    if not isinstance(result, dict):
+        raise TypeError("result must be a dictionary")
+
+    source = str(source).strip().lower()
 
     finding = dict(result)
     finding["source"] = source
@@ -37,7 +38,11 @@ def record_detection(source: str, result: dict) -> dict:
 
     if source == "nids":
 
-        finding["is_attack"] = True
+        # Preserve an explicit detector decision.
+        # Rule-based alerts do not provide this field,
+        # so their presence is treated as a detection.
+        if "is_attack" not in finding:
+            finding["is_attack"] = True
 
         finding["attack_type"] = (
             finding.get("attack_type")
@@ -51,6 +56,9 @@ def record_detection(source: str, result: dict) -> dict:
             finding.get("description")
             or finding.get("message")
         )
+
+        # Rule-based detection uses severity.
+        # Do not manufacture an ML confidence value.
 
     # =================================================
     # UEBA FINDING NORMALIZATION
@@ -107,6 +115,9 @@ def record_detection(source: str, result: dict) -> dict:
                     or finding.get("source_ip")
                 ),
                 "dst_ip": finding.get("dst_ip"),
+                "src_port": finding.get("src_port"),
+                "dst_port": finding.get("dst_port"),
+                "protocol": finding.get("protocol"),
                 "timestamp": finding.get("timestamp"),
                 "evidence": finding.get("evidence"),
             }
